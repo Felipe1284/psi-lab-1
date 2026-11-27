@@ -461,7 +461,7 @@ def generar_figura_espectros(ruta_salida=None, id_registro="100"):
     figura.tight_layout()
 
     if ruta_salida is None:
-        ruta_salida = Path.cwd() / "resultados" / "ecg" / "espectros_ecg.png"
+        ruta_salida = Path.cwd() / "resultados" / "lab1" / "ecg" / "espectros_ecg.png"
     ruta_salida = Path(ruta_salida)
     ruta_salida.parent.mkdir(parents=True, exist_ok=True)
     figura.savefig(ruta_salida, dpi=160)
@@ -503,7 +503,7 @@ def main():
     ruta_figura = generar_figura_espectros()
     resultados = evaluar_caso_ecg()
     ruta_tabla = guardar_tabla_metricas(
-        resultados, Path.cwd() / "resultados" / "ecg" / "evaluacion_ecg.csv"
+        resultados, Path.cwd() / "resultados" / "lab1" / "ecg" / "evaluacion_ecg.csv"
     )
     print(f"Figura espectral generada: {ruta_figura}")
     print(f"Tabla de evaluación generada: {ruta_tabla}")

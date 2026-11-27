@@ -12,3 +12,20 @@ services:
     image: psi-lab1:runtime
     volumes:
       - ./resultados:/app/resultados
+  
+  lab1:
+    build:
+      context: .
+      target: runtime
+    image: psi-lab1:runtime
+    entrypoint: ["bash", "-c"]
+    command:
+      - |
+        for script in figuras/lab1/*.py; do
+          echo "Ejecutando $$script..."
+          python "$$script"
+        done
+        echo "Ejecutando caso ECG..."
+        psi-ecg
+    volumes:
+      - ./resultados:/app/resultados
