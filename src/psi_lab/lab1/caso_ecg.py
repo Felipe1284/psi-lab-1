@@ -203,7 +203,7 @@ def limpiar_ecg_metodo_alternativo(ecg_ruidoso):
     :return: Señal de ECG limpia tras sustraer la línea base estimada y filtrar la red (np.ndarray).
     """
 
-    ventana_mediana = round(0.6 * FS)
+    ventana_mediana = int(round(0.6 * FS))
     if ventana_mediana % 2 == 0:
         ventana_mediana += 1
 
@@ -234,11 +234,11 @@ def detectar_picos_r(ecg_filtrado):
     senal_deriv = convolucion_mismo_tamano(senal_bp, h_derivada)
     senal_cuadrada = senal_deriv**2
 
-    m_ventana = round(0.150 * FS)
+    m_ventana = int(round(0.150 * FS))
     h_promedio = np.ones(m_ventana) / m_ventana
     senal_integrada = convolucion_mismo_tamano(senal_cuadrada, h_promedio)
 
-    refractario_muestras = round(0.200 * FS)
+    refractario_muestras = int(round(0.200 * FS))
     muestras_iniciales = min(len(senal_integrada), int(2 * FS))
     if muestras_iniciales == 0:
         return []
@@ -285,7 +285,7 @@ def evaluar_deteccion(picos_reales, picos_detectados):
             valor predictivo positivo (%), verdaderos positivos, falsos positivos y falsos negativos.
     """
 
-    tolerancia_muestras = round(0.150 * FS)
+    tolerancia_muestras = int(round(0.150 * FS))
     emparejados_reales = np.zeros(len(picos_reales), dtype=bool)
     tp = 0
     fp = 0
@@ -355,8 +355,9 @@ def evaluar_caso_ecg(registros=None, niveles_snr_db=None, ruido_bw=None, ruido_m
     :param niveles_snr_db: Los niveles pertenecientes al SNR.
     :param ruido_bw: Parametro de ruido.
     :param ruido_ma: Parametro de ruido.
-    :return: Los resultados obtenidos tras aplicar una contaminacion controlada,
-    Analisis espectral, limpieza, detección de picos, y evaluación correspondiente.
+    :return: Los resultados de la evaluación por registro, SNR y método, incluidos
+    los intervalos RR y la frecuencia cardíaca instantánea calculada a partir
+    de los picos detectados.
     """
 
     if registros is None:
@@ -392,6 +393,8 @@ def evaluar_caso_ecg(registros=None, niveles_snr_db=None, ruido_bw=None, ruido_m
                 ecg_filtrado = limpiar(ecg_ruidoso)
                 snr_despues_db = calcular_snr(ecg_limpio, ecg_filtrado)
                 picos_detectados = detectar_picos_r(ecg_filtrado)
+                tiempos_fc, fc_bpm = calcular_fc_instantanea(picos_detectados)
+                intervalos_rr_s = np.diff(picos_detectados) / FS
                 sensibilidad, vpp, tp, fp, fn = evaluar_deteccion(
                     picos_reales, picos_detectados
                 )
@@ -407,6 +410,9 @@ def evaluar_caso_ecg(registros=None, niveles_snr_db=None, ruido_bw=None, ruido_m
                         "tp": tp,
                         "fp": fp,
                         "fn": fn,
+                        "tiempos_fc_s": tiempos_fc,
+                        "intervalos_rr_s": intervalos_rr_s,
+                        "fc_bpm": fc_bpm,
                     }
                 )
 
@@ -493,20 +499,69 @@ def guardar_tabla_metricas(resultados, ruta_salida):
     ruta_salida = Path(ruta_salida)
     ruta_salida.parent.mkdir(parents=True, exist_ok=True)
     with ruta_salida.open("w", newline="", encoding="utf-8") as archivo:
-        escritor = csv.DictWriter(archivo, fieldnames=columnas)
+        escritor = csv.DictWriter(archivo, fieldnames=columnas, extrasaction="ignore")
         escritor.writeheader()
         escritor.writerows(resultados)
     return ruta_salida
 
+def guardar_tabla_fc_instantanea(resultados, ruta_salida):
+    """
+    Guarda una fila por intervalo R-R detectado, con su tiempo asociado y FC.
+
+    :param resultados: Resultados de ``evaluar_caso_ecg``.
+    :param ruta_salida: Ruta del archivo CSV que se generará.
+    :return: La ruta del archivo CSV generado.
+    """
+
+    columnas = (
+        "registro",
+        "snr_objetivo_db",
+        "metodo",
+        "intervalo",
+        "tiempo_s",
+        "rr_s",
+        "fc_bpm",
+    )
+    ruta_salida = Path(ruta_salida)
+    ruta_salida.parent.mkdir(parents=True, exist_ok=True)
+    with ruta_salida.open("w", newline="", encoding="utf-8") as archivo:
+        escritor = csv.DictWriter(archivo, fieldnames=columnas)
+        escritor.writeheader()
+        for resultado in resultados:
+            for indice, (tiempo, rr, fc) in enumerate(
+                zip(
+                    resultado["tiempos_fc_s"],
+                    resultado["intervalos_rr_s"],
+                    resultado["fc_bpm"],
+                ),
+                start=1,
+            ):
+                escritor.writerow(
+                    {
+                        "registro": resultado["registro"],
+                        "snr_objetivo_db": resultado["snr_objetivo_db"],
+                        "metodo": resultado["metodo"],
+                        "intervalo": indice,
+                        "tiempo_s": tiempo,
+                        "rr_s": rr,
+                        "fc_bpm": fc,
+                    }
+                )
+    return ruta_salida
 
 def main():
     ruta_figura = generar_figura_espectros()
     resultados = evaluar_caso_ecg()
     ruta_tabla = guardar_tabla_metricas(
-        resultados, Path.cwd() / "resultados" / "lab1" / "ecg" / "evaluacion_ecg.csv"
+        resultados, Path.cwd() / "resultados" / "lab1" / "ecg" / "tablas" / "evaluacion_ecg.csv"
+    )
+    ruta_tabla_fc = guardar_tabla_fc_instantanea(
+        resultados,
+        Path.cwd() / "resultados" / "lab1" / "ecg" / "tablas" / "frecuencia_cardiaca_ecg.csv",
     )
     print(f"Figura espectral generada: {ruta_figura}")
     print(f"Tabla de evaluación generada: {ruta_tabla}")
+    print(f"Tabla de frecuencia cardíaca instantánea generada: {ruta_tabla_fc}")
 
 
 if __name__ == "__main__":
