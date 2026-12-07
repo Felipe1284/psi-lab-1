@@ -1,3 +1,4 @@
+import csv
 from types import SimpleNamespace
 
 import numpy as np
@@ -5,7 +6,7 @@ import pytest
 from scipy.ndimage import median_filter
 from wfdb import rdann, rdrecord
 
-from psi_lab.lab1 import caso_ecg as ecg
+from psi_lab.lab1 import caso_ecg as ecg, datos
 from psi_lab.lab1.filtros import filtrar, fir_rechazabanda
 
 
@@ -15,10 +16,10 @@ def test_cargar_datos_filtra_anotaciones_que_no_son_latidos(monkeypatch):
         sample=np.array([10, 20, 30, 40]),
         symbol=["N", "+", "V", "x"],
     )
-    monkeypatch.setattr(ecg.wfdb, rdrecord.__name__, lambda *args, **kwargs: registro)
-    monkeypatch.setattr(ecg.wfdb, rdann.__name__, lambda *args, **kwargs: anotaciones)
+    monkeypatch.setattr(datos.wfdb, rdrecord.__name__, lambda *args, **kwargs: registro)
+    monkeypatch.setattr(datos.wfdb, rdann.__name__, lambda *args, **kwargs: anotaciones)
 
-    senal, picos = ecg.cargar_datos("100")
+    senal, picos = datos.cargar_datos("100")
 
     np.testing.assert_array_equal(senal, [0.1, 0.2, 0.3])
     assert picos == [10, 30]
@@ -35,9 +36,9 @@ def test_cargar_ruidos_lee_bw_y_ma_sin_red(monkeypatch):
         llamadas.append((id_registro, pn_dir))
         return registros[id_registro]
 
-    monkeypatch.setattr(ecg.wfdb, rdrecord.__name__, rdrecord)
+    monkeypatch.setattr(datos.wfdb, rdrecord.__name__, rdrecord)
 
-    ruido_bw, ruido_ma = ecg.cargar_ruidos()
+    ruido_bw, ruido_ma = datos.cargar_ruidos()
 
     np.testing.assert_array_equal(ruido_bw, [1.0, 2.0])
     np.testing.assert_array_equal(ruido_ma, [3.0, 4.0])
@@ -62,16 +63,16 @@ def test_calcular_snr_usa_potencia_de_senal_y_ruido_residual():
 
 
 def test_ajustar_longitud_trunca_o_repite(ruido, longitud, esperado):
-    np.testing.assert_array_equal(ecg.ajustar_longitud(ruido, longitud), esperado)
+    np.testing.assert_array_equal(datos.ajustar_longitud(ruido, longitud), esperado)
 
 
 def test_ajustar_longitud_rechaza_ruido_vacio():
-    with pytest.raises(ValueError, match="no puede estar vacía"):
-        ecg.ajustar_longitud([], 4)
+    with pytest.raises(ValueError, match="La señal de ruido no puede estar vacia"):
+        datos.ajustar_longitud([], 4)
 
 
 def test_generar_interferencia_red_contiene_50_y_150_hz():
-    interferencia = ecg.generar_interferencia_red(int(10 * ecg.FS))
+    interferencia = datos.generar_interferencia_red(int(10 * ecg.FS))
     amplitudes = np.abs(np.fft.rfft(interferencia)) / interferencia.size
 
     assert amplitudes[int(50 * interferencia.size / ecg.FS)] == pytest.approx(
@@ -89,7 +90,7 @@ def test_contaminar_ecg_alcanza_snr_objetivo():
     bw = np.sin(2 * np.pi * muestras / 180)
     ma = np.cos(2 * np.pi * muestras / 13)
 
-    contaminada = ecg.contaminar_ecg(senal, bw, ma, 6.0)
+    contaminada = datos.contaminar_ecg(senal, bw, ma, 6.0)
 
     assert contaminada.shape == senal.shape
     assert ecg.calcular_snr(senal, contaminada) == pytest.approx(6.0)
@@ -210,6 +211,74 @@ def test_calcular_fc_instantanea_devuelve_tiempos_y_bpm():
 
     np.testing.assert_allclose(tiempos, [1.0, 3.0])
     np.testing.assert_allclose(frecuencia, [60.0, 30.0])
+
+
+def test_guardar_resumen_fc_instantanea_escribe_estadisticas_y_maneja_vacio(
+    tmp_path,
+):
+    ruta_salida = tmp_path / "tablas" / "frecuencia_cardiaca_ecg_resumen.csv"
+    resultados = [
+        {
+            "registro": "100",
+            "snr_objetivo_db": 6.0,
+            "metodo": "fir",
+            "fc_bpm": np.array([60.0, 80.0, 100.0]),
+            "intervalos_rr_ref_s": np.array([1.0, 2.0]),
+            "sensibilidad": 90.0,
+            "vpp": 92.5,
+        },
+        {
+            "registro": "101",
+            "snr_objetivo_db": 0.0,
+            "metodo": "mediana",
+            "fc_bpm": np.array([]),
+            "intervalos_rr_ref_s": np.array([]),
+            "sensibilidad": 0.0,
+            "vpp": 0.0,
+        },
+    ]
+
+    assert ecg.guardar_resumen_fc_instantanea(resultados, ruta_salida) == ruta_salida
+
+    with ruta_salida.open(newline="", encoding="utf-8") as archivo:
+        filas = list(csv.DictReader(archivo))
+
+    assert filas == [
+        {
+            "registro": "100",
+            "snr_objetivo_db": "6.0",
+            "metodo": "fir",
+            "n_intervalos": "3",
+            "sensibilidad_pct": "90.0",
+            "vpp_pct": "92.5",
+            "mediana_fc_bpm": "80.0",
+            "mediana_fc_ref_bpm": "45.0",
+            "error_mediana_fc_bpm": "35.0",
+            "p5_fc_bpm": "62.0",
+            "p95_fc_bpm": "98.0",
+            "p5_fc_ref_bpm": "31.5",
+            "p95_fc_ref_bpm": "58.5",
+            "minimo_fc_bpm": "60.0",
+            "maximo_fc_bpm": "100.0",
+        },
+        {
+            "registro": "101",
+            "snr_objetivo_db": "0.0",
+            "metodo": "mediana",
+            "n_intervalos": "0",
+            "sensibilidad_pct": "0.0",
+            "vpp_pct": "0.0",
+            "mediana_fc_bpm": "",
+            "mediana_fc_ref_bpm": "",
+            "error_mediana_fc_bpm": "",
+            "p5_fc_bpm": "",
+            "p95_fc_bpm": "",
+            "p5_fc_ref_bpm": "",
+            "p95_fc_ref_bpm": "",
+            "minimo_fc_bpm": "",
+            "maximo_fc_bpm": "",
+        },
+    ]
 
 
 def test_evaluar_caso_ecg_reporta_snr_y_metricas_por_metodo(monkeypatch):

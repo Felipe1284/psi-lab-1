@@ -2,44 +2,21 @@ import csv
 from pathlib import Path
 
 import numpy as np
-import wfdb
 from scipy import ndimage, signal
 
 from psi_lab.lab1.convolucion import convolucion_directa
 from psi_lab.lab1.filtros import filtrar, fir_pasaaltos, fir_pasabanda, fir_rechazabanda
-
-## CONSTANTES GLOBALES
-
-# Frecuencia de muestreo
-FS = 360.0
-
-# Registros limpios y difíciles
-REGISTROS_LIMPIOS = ["100", "101", "103"]
-REGISTROS_DIFICILES = ["105", "108", "203"]
-
-# Otras constantes
-NIVELES_SNR_DB = [12, 6, 0]
-SIMBOLOS_LATIDO = ['N', 'L', 'R', 'B', 'A', 'a', 'J', 'S', 'V', 'r', 'F', 'e', 'j', 'n', 'E', '/', 'f', 'Q', '?']
-
-
-def cargar_datos(id_registro):
-    """
-    Carga una señal de ECG y sus anotaciones de latidos desde la base de datos PhysioNet.
-
-    :param id_registro: Identificador único del registro en la base de datos.
-    :return: Una tupla que contiene la señal de ECG y los índices de los latidos válidos (por ejemplo, id = "100").
-    """
-
-    registro = wfdb.rdrecord(id_registro, pn_dir="mitdb")
-    anotaciones = wfdb.rdann(id_registro, "atr", pn_dir="mitdb")
-    ecg_limpio = registro.p_signal[:, 0]
-
-    picos_reales = []
-    for muestra, simbolo in zip(anotaciones.sample, anotaciones.symbol):
-        if simbolo in SIMBOLOS_LATIDO:
-            picos_reales.append(muestra)
-
-    return ecg_limpio, picos_reales
+from psi_lab.lab1.datos import (
+    FS,
+    NIVELES_SNR_DB,
+    REGISTROS_DIFICILES,
+    REGISTROS_LIMPIOS,
+    ajustar_longitud,
+    cargar_datos,
+    cargar_ruidos,
+    contaminar_ecg,
+    generar_interferencia_red,
+)
 
 
 def calcular_snr(senal_pura, senal_contaminada):
@@ -57,67 +34,6 @@ def calcular_snr(senal_pura, senal_contaminada):
     potencia_ruido = np.mean(ruido_residual**2)
 
     return 10.0 * np.log10(potencia_senal / potencia_ruido)
-
-
-def ajustar_longitud(ruido, longitud):
-    """
-    Ajusta la longitud de un vector de ruido mediante el truncamiento
-    o la repetición para garantizar que coincida con la cantidad de muestras
-    de la señal de ECG.
-
-    :param ruido: Vector de ruido de entrada.
-    :param longitud: Cantidad de muestras deseadas.
-    :return: Vector de ruido con la longitud exacta.
-    """
-
-    ruido = np.asarray(ruido, dtype=float)
-    if ruido.size == 0:
-        raise ValueError("La señal de ruido no puede estar vacía.")
-    if ruido.size >= longitud:
-        return ruido[:longitud]
-
-    repeticiones = int(np.ceil(longitud / ruido.size))
-    return np.tile(ruido, repeticiones)[:longitud]
-
-
-def generar_interferencia_red(longitud):
-    """
-    Genera los tonos de 50 Hz y 150 Hz usados en la contaminación controlada.
-    :param longitud: La longitud de la onda.
-    :return:  Un número flotante (float) que correspondería a la interferencia de red.
-    """
-
-    tiempo = np.arange(longitud) / FS
-    return 0.5 * np.sin(2.0 * np.pi * 50.0 * tiempo) + 0.25 * np.sin(
-        2.0 * np.pi * 150.0 * tiempo
-    )
-
-
-def contaminar_ecg(ecg_limpio, bw, ma, snr_objetivo_db):
-    """
-    Contamina una señal de ECG limpia añadiendo ruido para alcanzar
-    un SNR objetivo en decibelios.
-
-    :param ecg_limpio: Señal de ECG original sin ruido.
-    :param bw: Señal de ruido bw.
-    :param ma: Señal de ruido ma.
-    :param snr_objetivo_db: Relación señal-ruido deseada expresada en decibelios (dB).
-    :return: Señal de ECG contaminada con el nivel de ruido controlado.
-    """
-
-    ecg_limpio = np.asarray(ecg_limpio, dtype=float)
-    n = len(ecg_limpio)
-    bw_ajustado = ajustar_longitud(bw, n)
-    ma_ajustado = ajustar_longitud(ma, n)
-
-    interferencia_red = generar_interferencia_red(n)
-    ruido_total = bw_ajustado + ma_ajustado + interferencia_red
-
-    potencia_ecg = np.mean(ecg_limpio**2)
-    potencia_ruido = np.mean(ruido_total**2)
-    factor_escala = np.sqrt(potencia_ecg
-                            / (potencia_ruido * 10.0 ** (snr_objetivo_db / 10.0)))
-    return ecg_limpio + factor_escala * ruido_total
 
 
 def analizar_espectro(senal):
@@ -330,18 +246,6 @@ def calcular_fc_instantanea(picos_detectados):
     return tiempos_fc, fc_bpm
 
 
-def cargar_ruidos():
-    """
-    Carga los registros de ruido de deriva de línea base (bw) y muscular (ma).
-
-    :return: Tupla con las señales bw y ma, ambas como vectores unidimensionales.
-    """
-
-    ruido_bw = wfdb.rdrecord("bw", pn_dir="nstdb").p_signal[:, 0]
-    ruido_ma = wfdb.rdrecord("ma", pn_dir="nstdb").p_signal[:, 0]
-    return ruido_bw, ruido_ma
-
-
 def evaluar_caso_ecg(registros=None, niveles_snr_db=None, ruido_bw=None, ruido_ma=None):
     """
     Evalúa ambos métodos de limpieza para cada registro y nivel de SNR.
@@ -383,6 +287,7 @@ def evaluar_caso_ecg(registros=None, niveles_snr_db=None, ruido_bw=None, ruido_m
 
     for id_registro, (ecg_limpio, picos_reales) in registros.items():
         ecg_limpio = np.asarray(ecg_limpio, dtype=float)
+        intervalos_rr_ref_s = np.diff(picos_reales) / FS
         for snr_objetivo_db in niveles:
             ecg_ruidoso = contaminar_ecg(
                 ecg_limpio, ruido_bw, ruido_ma, snr_objetivo_db
@@ -412,6 +317,7 @@ def evaluar_caso_ecg(registros=None, niveles_snr_db=None, ruido_bw=None, ruido_m
                         "fn": fn,
                         "tiempos_fc_s": tiempos_fc,
                         "intervalos_rr_s": intervalos_rr_s,
+                        "intervalos_rr_ref_s": intervalos_rr_ref_s,
                         "fc_bpm": fc_bpm,
                     }
                 )
@@ -549,6 +455,56 @@ def guardar_tabla_fc_instantanea(resultados, ruta_salida):
                 )
     return ruta_salida
 
+
+def guardar_resumen_fc_instantanea(resultados, ruta_salida):
+    """
+    Guarda una fila por registro, SNR y método que compara la FC instantánea
+    detectada con la obtenida de las anotaciones. Usa todos los intervalos R-R.
+
+    :param resultados: Resultados de ``evaluar_caso_ecg``.
+    :param ruta_salida: Ruta del archivo CSV que se generará.
+    :return: La ruta del archivo CSV generado.
+    """
+
+    columnas = (
+        "registro", "snr_objetivo_db", "metodo", "n_intervalos",
+        "sensibilidad_pct", "vpp_pct",
+        "mediana_fc_bpm", "mediana_fc_ref_bpm", "error_mediana_fc_bpm",
+        "p5_fc_bpm", "p95_fc_bpm", "p5_fc_ref_bpm", "p95_fc_ref_bpm",
+        "minimo_fc_bpm", "maximo_fc_bpm",
+    )
+    ruta_salida = Path(ruta_salida)
+    ruta_salida.parent.mkdir(parents=True, exist_ok=True)
+    with ruta_salida.open("w", newline="", encoding="utf-8") as archivo:
+        escritor = csv.DictWriter(archivo, fieldnames=columnas, restval="")
+        escritor.writeheader()
+        for resultado in resultados:
+            fc_bpm = np.asarray(resultado["fc_bpm"], dtype=float)
+            fc_ref = 60.0 / np.asarray(resultado["intervalos_rr_ref_s"], dtype=float)
+            fila = {
+                "registro": resultado["registro"],
+                "snr_objetivo_db": resultado["snr_objetivo_db"],
+                "metodo": resultado["metodo"],
+                "n_intervalos": len(fc_bpm),
+                "sensibilidad_pct": resultado["sensibilidad"],
+                "vpp_pct": resultado["vpp"],
+            }
+            if fc_bpm.size:
+                fila["mediana_fc_bpm"] = np.median(fc_bpm)
+                fila["p5_fc_bpm"], fila["p95_fc_bpm"] = np.percentile(fc_bpm, [5, 95])
+                fila["minimo_fc_bpm"] = np.min(fc_bpm)
+                fila["maximo_fc_bpm"] = np.max(fc_bpm)
+            if fc_ref.size:
+                fila["mediana_fc_ref_bpm"] = np.median(fc_ref)
+                fila["p5_fc_ref_bpm"], fila["p95_fc_ref_bpm"] = np.percentile(fc_ref, [5, 95])
+            if fc_bpm.size and fc_ref.size:
+                fila["error_mediana_fc_bpm"] = (
+                    fila["mediana_fc_bpm"] - fila["mediana_fc_ref_bpm"]
+                )
+            escritor.writerow(fila)
+    return ruta_salida
+
+
 def main():
     ruta_figura = generar_figura_espectros()
     resultados = evaluar_caso_ecg()
@@ -559,9 +515,14 @@ def main():
         resultados,
         Path.cwd() / "resultados" / "lab1" / "ecg" / "tablas" / "frecuencia_cardiaca_ecg.csv",
     )
+    ruta_resumen_fc = guardar_resumen_fc_instantanea(
+        resultados,
+        Path.cwd() / "resultados" / "lab1" / "ecg" / "tablas" / "frecuencia_cardiaca_ecg_resumen.csv",
+    )
     print(f"Figura espectral generada: {ruta_figura}")
     print(f"Tabla de evaluación generada: {ruta_tabla}")
     print(f"Tabla de frecuencia cardíaca instantánea generada: {ruta_tabla_fc}")
+    print(f"Resumen de frecuencia cardíaca generado: {ruta_resumen_fc}")
 
 
 if __name__ == "__main__":
