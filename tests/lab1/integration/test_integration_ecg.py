@@ -64,6 +64,9 @@ def test_flujo_ecg_sintetico_compara_metodos_por_snr_y_registro():
         "mediana",
     }
     for resultado in resultados:
+        assert len(resultado["intervalos_rr_ref_s"]) == (
+            len(registros[resultado["registro"]][1]) - 1
+        )
         assert resultado["snr_antes_db"] == pytest.approx(
             resultado["snr_objetivo_db"], abs=1e-10
         )
