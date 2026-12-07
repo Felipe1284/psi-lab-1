@@ -1,7 +1,6 @@
 import numpy as np
 import wfdb
 
-
 FS = 360.0
 REGISTROS_LIMPIOS = ["100", "101", "103"]
 REGISTROS_DIFICILES = ["105", "108", "203"]

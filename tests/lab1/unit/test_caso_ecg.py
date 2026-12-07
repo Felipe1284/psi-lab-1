@@ -6,7 +6,8 @@ import pytest
 from scipy.ndimage import median_filter
 from wfdb import rdann, rdrecord
 
-from psi_lab.lab1 import caso_ecg as ecg, datos
+from psi_lab.lab1 import caso_ecg as ecg
+from psi_lab.lab1 import datos
 from psi_lab.lab1.filtros import filtrar, fir_rechazabanda
 
 
